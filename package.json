@@ -13,7 +13,6 @@
       "./packages/wiki-memory/index.ts",
       "./packages/graphify-integration/index.ts",
       "./packages/working-indicator/index.ts",
-      "./packages/wezterm-attention/index.ts",
       "./packages/yolo-mode/index.ts",
       "./packages/modes/index.ts",
       "./packages/openai-context-variants/index.ts",
