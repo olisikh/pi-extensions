@@ -1,0 +1,35 @@
+{
+  "name": "@olisikh/pi-extensions",
+  "private": false,
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./packages/statusline/index.ts",
+      "./packages/upper-statusline/index.ts",
+      "./packages/prompt-latency/index.ts",
+      "./packages/welcome/index.ts",
+      "./packages/code-highlighter/index.ts",
+      "./packages/pi-lens-warning-history/index.ts",
+      "./packages/wiki-memory/index.ts",
+      "./packages/graphify-integration/index.ts",
+      "./packages/working-indicator/index.ts",
+      "./packages/wezterm-attention/index.ts",
+      "./packages/yolo-mode/index.ts",
+      "./packages/modes/index.ts",
+      "./packages/openai-context-variants/index.ts",
+      "./packages/compaction-models/index.ts",
+      "./packages/skill-command-visibility/index.ts",
+      "./packages/session-naming/index.ts",
+      "./packages/pi-vim-extras/index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "scripts": {
+    "test:cross-plugin": "bun test ./tests/cross-plugin-events.test.ts"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "@olisikh/pi-graphify-integration",
+  "private": false,
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "scripts": {
+    "test": "bun test --preload ./graphify-test-preload.ts ./graphify-integration.test.ts ./graphify-tools.test.ts"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}

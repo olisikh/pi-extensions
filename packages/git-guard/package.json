@@ -1,0 +1,7 @@
+{
+  "name": "@olisikh/pi-git-guard",
+  "private": false,
+  "type": "module",
+  "pi": { "extensions": ["./index.ts"] },
+  "peerDependencies": { "@earendil-works/pi-coding-agent": "*" }
+}
