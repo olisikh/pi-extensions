@@ -1,0 +1,17 @@
+{
+  "name": "@olisikh/pi-pi-vim-extras",
+  "private": false,
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "scripts": {
+    "test": "bun test ./pi-vim-extras.test.ts && bun test ./pi-vim-extras-clipboard.test.ts && bun test ./pi-vim-extras-navigation.test.ts && bun test ./pi-vim-extras-visual.test.ts"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  }
+}
