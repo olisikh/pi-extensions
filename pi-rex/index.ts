@@ -12,6 +12,14 @@ type SessionHeader = ReturnType<SessionState["getHeader"]>;
 type RawEntry = { id: string; parentId: string | null; type: string; targetId?: string; label?: string };
 type RexHostRecord = { host?: { label?: string; id?: string } };
 type RexHostsResponse = { hosts?: RexHostRecord[] };
+type RexSession = { session_id?: string };
+type RexSessionsResponse = { sessions?: RexSession[] };
+type RexBlock = { block_id?: string; creator_name?: string };
+type RexBlocksResponse = { blocks?: RexBlock[] };
+type RexDirectoryEntry = { name?: string; file?: boolean; symlink?: boolean };
+type RexDirectoryResponse = { status?: string; path?: string; entries?: RexDirectoryEntry[]; truncated?: boolean };
+type RemotePiSession = { path: string; name: string; sessionId: string };
+const TERMINAL_CREATOR = "com.superlogical.terminal";
 
 const execFile = promisify(execFileCallback);
 const COMMAND = "rex";
@@ -102,12 +110,12 @@ export function snapshotRemoteSession(contents: string): { header: SessionHeader
 }
 
 async function runRex(args: string[]): Promise<string> {
-  const { stdout, stderr } = await execFile(COMMAND, args, {
+  const { stdout } = await execFile(COMMAND, args, {
     encoding: "utf8",
     maxBuffer: 8 * 1024 * 1024,
     windowsHide: true,
   });
-  return [stdout, stderr].filter(Boolean).join("\n").trim();
+  return stdout.trim();
 }
 
 async function hosts(): Promise<string[]> {
@@ -166,18 +174,178 @@ async function exportSession(ctx: ExtensionContext): Promise<void> {
   }
 }
 
+export function fuzzyMatch(query: string, value: string): boolean {
+  let cursor = 0;
+  const needle = query.toLowerCase();
+  const haystack = value.toLowerCase();
+  for (const char of needle) {
+    cursor = haystack.indexOf(char, cursor);
+    if (cursor < 0) return false;
+    cursor++;
+  }
+  return true;
+}
+
+export function filterRemoteSessions(sessions: readonly RemotePiSession[], query: string): RemotePiSession[] {
+  const needle = query.trim();
+  return sessions.filter((session) => fuzzyMatch(needle, `${session.name} ${session.path} ${session.sessionId}`));
+}
+
+function parseDirectory(output: string, requestedPath: string): RexDirectoryResponse & { entries: RexDirectoryEntry[] } {
+  const response = JSON.parse(output) as RexDirectoryResponse;
+  if (response.status !== "ok") throw new Error(`Could not list ${requestedPath} (Rex status: ${response.status ?? "missing"}).`);
+  if (response.truncated) throw new Error(`Rex truncated the directory listing for ${requestedPath}; refusing to show an incomplete session list.`);
+  if (!Array.isArray(response.entries)) throw new Error(`Rex returned no directory entries for ${requestedPath}.`);
+  return { ...response, entries: response.entries };
+}
+
+export function remoteSessionFiles(sessionId: string, rootOutput: string, nestedOutputs: Readonly<Record<string, string>>): RemotePiSession[] {
+  const root = "~/.pi/agent/sessions";
+  const listing = parseDirectory(rootOutput, root);
+  if (!listing.path?.startsWith("/")) throw new Error(`Rex did not return an absolute path for ${root}; refusing to import using an ambiguous path.`);
+  const results: RemotePiSession[] = [];
+  for (const entry of listing.entries) {
+    if (!entry.name || entry.symlink) continue;
+    if (entry.file && entry.name.endsWith(".jsonl")) {
+      results.push({ path: `${listing.path}/${entry.name}`, name: entry.name, sessionId });
+    } else if (!entry.file) {
+      const subdir = `${listing.path}/${entry.name}`;
+      const nested = parseDirectory(nestedOutputs[entry.name] ?? "{}", subdir);
+      if (!nested.path?.startsWith("/")) throw new Error(`Rex did not return an absolute path for ${subdir}; refusing to import using an ambiguous path.`);
+      for (const child of nested.entries) {
+        if (child.name?.endsWith(".jsonl") && child.file && !child.symlink) {
+          results.push({ path: `${nested.path}/${child.name}`, name: child.name, sessionId });
+        }
+      }
+    }
+  }
+  return results;
+}
+
+export function createSessionPicker(
+  sessions: readonly RemotePiSession[],
+  done: (value: RemotePiSession | undefined) => void,
+  requestRender: () => void = () => {},
+  truncate: (text: string, width: number) => string = (text, width) => text.slice(0, width),
+) {
+  let query = "";
+  let selected = 0;
+  const filtered = () => filterRemoteSessions(sessions, query);
+  return {
+    render(width: number): string[] {
+      const matches = filtered();
+      selected = Math.min(selected, Math.max(0, matches.length - 1));
+      const rows = [`Find remote Pi session: ${query}_`, `${matches.length} session${matches.length === 1 ? "" : "s"} · type to filter · ↑/↓ navigate · Enter select · Esc cancel`, ""];
+      const maxRows = 12;
+      const start = Math.max(0, Math.min(selected - maxRows + 1, matches.length - maxRows));
+      for (const [index, item] of matches.slice(start, start + maxRows).entries()) {
+        const actual = start + index;
+        const row = `${actual === selected ? "> " : "  "}${item.name}  ${item.path}`;
+        rows.push(row);
+      }
+      if (matches.length === 0) rows.push("  No matching sessions");
+      return rows.map((row) => truncate(row, width));
+    },
+    invalidate() {},
+    handleInput(data: string) {
+      const matches = filtered();
+      if (data === "\u001b" || data === "\u001b[3~") { if (data === "\u001b") done(undefined); else query = query.slice(0, -1); }
+      else if (data === "\u001b[A" || data === "\u001bOA") selected = Math.max(0, selected - 1);
+      else if (data === "\u001b[B" || data === "\u001bOB") selected = Math.min(matches.length - 1, selected + 1);
+      else if (data === "\r" || data === "\n") done(matches[selected]);
+      else if (data === "\u0003") done(undefined);
+      else if (data === "\u007f" || data === "\b") query = query.slice(0, -1);
+      else if (data === "\u0015") query = "";
+      else if (!/[\x00-\x1f\x7f]/.test(data)) { query += data; selected = 0; }
+      requestRender();
+    },
+  };
+}
+
+export async function listRemoteSessions(host: string, run: (args: string[]) => Promise<string> = runRex): Promise<RemotePiSession[]> {
+  const sessionOutput = await run(["--autostart=false", "-S", host, "ls", "--json"]);
+  const sessions = (JSON.parse(sessionOutput) as RexSessionsResponse).sessions ?? [];
+  let terminalFound = false;
+  let lastError: unknown;
+  for (const session of sessions) {
+    if (!session.session_id) continue;
+    let blocks: RexBlock[];
+    try {
+      const output = await run(["--autostart=false", "-S", host, "block", "ls", "-s", session.session_id, "--json"]);
+      blocks = (JSON.parse(output) as RexBlocksResponse).blocks ?? [];
+    } catch (error) {
+      lastError = error;
+      continue;
+    }
+    for (const terminalBlock of blocks) {
+      if (terminalBlock.creator_name !== TERMINAL_CREATOR || !terminalBlock.block_id) continue;
+      terminalFound = true;
+      try {
+        const listDirectory = async (remotePath: string) => {
+          const output = await run(["--autostart=false", "-S", host, "block", "call", "-s", session.session_id!, "-b", terminalBlock.block_id!, "list_dir", JSON.stringify({ path: remotePath, files: true, limit: 10000 })]);
+          return parseDirectory(output, remotePath);
+        };
+        const root = "~/.pi/agent/sessions";
+        const rootListing = await listDirectory(root);
+        const nestedOutputs: Record<string, string> = {};
+        for (const entry of rootListing.entries) {
+          if (!entry.name || entry.file || entry.symlink) continue;
+          const subdir = `${rootListing.path ?? root}/${entry.name}`;
+          nestedOutputs[entry.name] = JSON.stringify(await listDirectory(subdir));
+        }
+        const results = remoteSessionFiles(session.session_id, JSON.stringify(rootListing), nestedOutputs);
+        // Exported snapshots are written to the remote home directory rather
+        // than Pi's session tree, so keep them selectable for round trips.
+        const home = await listDirectory("~");
+        if (!home.path?.startsWith("/")) throw new Error("Rex did not return an absolute home directory path.");
+        for (const entry of home.entries) {
+          if (entry.file && !entry.symlink && entry.name?.startsWith("rex-session-") && entry.name.endsWith(".jsonl")) {
+            results.push({ path: `${home.path}/${entry.name}`, name: entry.name, sessionId: session.session_id });
+          }
+        }
+        return results.sort((a, b) => b.name.localeCompare(a.name));
+      } catch (error) {
+        lastError = error;
+      }
+    }
+  }
+  if (lastError) throw lastError;
+  if (!terminalFound) throw new Error("No Rex session has a connected terminal block. Open a terminal on the host, then retry importing a Pi session.");
+  return [];
+
+}
+
+async function chooseRemoteSession(ctx: ExtensionContext, host: string): Promise<RemotePiSession | undefined> {
+  const sessions = await listRemoteSessions(host);
+  if (sessions.length === 0) {
+    ctx.ui.notify(`No Pi JSONL sessions found on ${host} under ~/.pi/agent/sessions. Check that the host has a terminal block and Pi session files.`, "warning");
+    return;
+  }
+  const { truncateToWidth } = await import("@earendil-works/pi-tui");
+  return ctx.ui.custom<RemotePiSession | undefined>(
+    (tui, _theme, _keybindings, done) => createSessionPicker(sessions, done, () => tui.requestRender(), truncateToWidth),
+    { blocked: { kind: "question", message: "Choose a remote Pi session" } },
+  );
+}
+
 async function importSession(ctx: ExtensionContext): Promise<void> {
   const host = await selectHost(ctx);
   if (!host) return;
-
-  const remotePath = await ctx.ui.input(`Remote session file on ${host}:`, "~/rex-session-<id>.jsonl");
-  if (!remotePath?.trim()) return;
+  let remoteSession: RemotePiSession | undefined;
+  try {
+    remoteSession = await chooseRemoteSession(ctx, host);
+  } catch (error) {
+    ctx.ui.notify(`Could not discover Pi sessions on ${host}: ${error instanceof Error ? error.message : String(error)}`, "error");
+    return;
+  }
+  if (!remoteSession) return;
+  const remotePath = remoteSession.path;
 
   const importDir = localImportDir(ctx);
   const tempDir = await mkdtemp(path.join(tmpdir(), "pi-rex-import-"));
   const remoteCopy = path.join(tempDir, "remote-session.jsonl");
   try {
-    await runRex(["cp", `${host}:${remotePath.trim()}`, remoteCopy]);
+    await runRex(["cp", `${host}:${remotePath}`, remoteCopy]);
     const snapshot = snapshotRemoteSession(await readFile(remoteCopy, "utf8"));
     if (!snapshot.hasCheckpoint && !(await ctx.ui.confirm(
       "No checkpoint found",
@@ -185,7 +353,7 @@ async function importSession(ctx: ExtensionContext): Promise<void> {
     ))) return;
 
     await mkdir(importDir, { recursive: true, mode: 0o700 });
-    const destination = path.join(importDir, `${safeBaseName(host)}-import-${Date.now()}-${safeBaseName(remotePath.trim())}`);
+    const destination = path.join(importDir, `${safeBaseName(host)}-import-${Date.now()}-${safeBaseName(remotePath)}`);
     await writeFile(destination, [snapshot.header, ...snapshot.entries].map((entry) => JSON.stringify(entry)).join("\n") + "\n", { mode: 0o600 });
     ctx.ui.notify(`Session copy imported locally: ${destination}. Use /resume to open it.`, "info");
   } catch (error) {

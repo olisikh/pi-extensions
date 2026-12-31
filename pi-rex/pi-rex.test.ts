@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { serializeSnapshot, snapshotEntries, snapshotRemoteSession } from "./index.ts";
+import { createSessionPicker, filterRemoteSessions, listRemoteSessions, remoteSessionFiles, serializeSnapshot, snapshotEntries, snapshotRemoteSession } from "./index.ts";
 
 type Entry = { type: string; id: string; parentId: string | null; targetId?: string; label?: string };
 
@@ -63,4 +63,84 @@ test("ignores a trailing partial entry copied during an append", () => {
   const records = [header, { type: "message", id: "a", parentId: null }];
   const contents = records.map((record) => JSON.stringify(record)).join("\n") + "\n{\"type\":\"message\"";
   expect(snapshotRemoteSession(contents).entries.map((entry) => entry.id)).toEqual(["a"]);
+});
+
+const dir = (path: string, entries: unknown[], extra = {}) => JSON.stringify({ status: "ok", path, entries, ...extra });
+
+test("discovers only non-symlink Pi JSONL files at root and one project level", () => {
+  const sessions = remoteSessionFiles("rex-session", dir("/Users/me/.pi/agent/sessions", [
+    { name: "root.jsonl", file: true },
+    { name: "project", file: false },
+    { name: "linked.jsonl", file: true, symlink: true },
+    { name: "ignored.txt", file: true },
+  ]), {
+    project: dir("/Users/me/.pi/agent/sessions/project", [
+      { name: "nested file.jsonl", file: true },
+      { name: "further", file: false },
+      { name: "other.jsonl", file: true, symlink: true },
+    ]),
+  });
+  expect(sessions.map(({ path }) => path)).toEqual([
+    "/Users/me/.pi/agent/sessions/root.jsonl",
+    "/Users/me/.pi/agent/sessions/project/nested file.jsonl",
+  ]);
+});
+
+test("rejects truncated or non-absolute remote listings", () => {
+  expect(() => remoteSessionFiles("s", dir("/home/me/.pi/agent/sessions", [], { truncated: true }), {})).toThrow("truncated");
+  expect(() => remoteSessionFiles("s", dir("~/.pi/agent/sessions", []), {})).toThrow("absolute path");
+});
+
+test("fuzzy-filters sessions across name, path, and session id", () => {
+  const sessions = [
+    { name: "2026-02-01_hello.jsonl", path: "/home/me/.pi/agent/sessions/2026-02-01_hello.jsonl", sessionId: "rex-1" },
+    { name: "work.jsonl", path: "/home/me/.pi/agent/sessions/project/work.jsonl", sessionId: "rex-2" },
+  ];
+  expect(filterRemoteSessions(sessions, "wkl").map(({ sessionId }) => sessionId)).toEqual(["rex-2"]);
+  expect(filterRemoteSessions(sessions, "rex-1").map(({ sessionId }) => sessionId)).toEqual(["rex-1"]);
+});
+
+test("discovery asks Rex for file types and lists the selected host once", async () => {
+  const calls: string[][] = [];
+  const run = async (args: string[]) => {
+    calls.push(args);
+    if (args.includes("ls") && !args.includes("block")) return JSON.stringify({ sessions: [{ session_id: "s" }, { session_id: "s2" }] });
+    if (args.includes("ls")) return JSON.stringify({ blocks: [{ block_id: "b", creator_name: "com.superlogical.terminal" }] });
+    const request = JSON.parse(args.at(-1)!);
+    expect(request.files).toBe(true);
+    const entries = request.path === "~/.pi/agent/sessions" ? [{ name: "project" }]
+      : request.path === "~" ? [{ name: "rex-session-export.jsonl", file: true }, { name: "unrelated.jsonl", file: true }]
+      : [{ name: "session.jsonl", file: true }];
+    const path = request.path === "~/.pi/agent/sessions" ? "/home/me/sessions" : request.path === "~" ? "/home/me" : request.path;
+    return JSON.stringify({ status: "ok", path, entries });
+  };
+  const sessions = await listRemoteSessions("remote", run);
+  expect(sessions.map((s) => s.path)).toEqual(["/home/me/sessions/project/session.jsonl", "/home/me/rex-session-export.jsonl"]);
+  expect(calls.every((args) => args.includes("remote"))).toBe(true);
+  expect(calls.filter((args) => args.includes("call"))).toHaveLength(3);
+});
+
+test("discovery retries another terminal when the first is inaccessible", async () => {
+  const run = async (args: string[]) => {
+    if (args.includes("ls") && !args.includes("block")) return JSON.stringify({ sessions: [{ session_id: "s" }] });
+    if (args.includes("ls")) return JSON.stringify({ blocks: ["bad", "good"].map((block_id) => ({ block_id, creator_name: "com.superlogical.terminal" })) });
+    if (args.includes("bad")) throw new Error("terminal unavailable");
+    const request = JSON.parse(args.at(-1)!);
+    return JSON.stringify({ status: "ok", path: "/home/me", entries: request.path === "~" ? [{ name: "rex-session-copy.jsonl", file: true }] : [] });
+  };
+  expect((await listRemoteSessions("remote", run)).map((s) => s.name)).toEqual(["rex-session-copy.jsonl"]);
+});
+
+test("session picker supports keyboard selection and Escape cancellation", () => {
+  const sessions = [{ name: "one.jsonl", path: "/one.jsonl", sessionId: "one" }, { name: "two.jsonl", path: "/two.jsonl", sessionId: "two" }];
+  const selected: unknown[] = [];
+  let redraws = 0;
+  const picker = createSessionPicker(sessions, (value) => selected.push(value), () => { redraws++; });
+  picker.handleInput("\u001b[B");
+  expect(redraws).toBe(1);
+  picker.handleInput("\r");
+  expect(selected).toEqual([sessions[1]]);
+  const cancelled: unknown[] = [];
+  createSessionPicker(sessions, (value) => cancelled.push(value)).handleInput("\u001b");
+  expect(cancelled).toEqual([undefined]);
 });
