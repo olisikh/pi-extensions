@@ -19,7 +19,8 @@
       "./packages/compaction-models/index.ts",
       "./packages/skill-command-visibility/index.ts",
       "./packages/session-naming/index.ts",
-      "./packages/pi-vim-extras/index.ts"
+      "./packages/pi-vim-extras/index.ts",
+      "./packages/pi-rex/index.ts"
     ]
   },
   "peerDependencies": {
