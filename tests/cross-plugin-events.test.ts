@@ -7,8 +7,8 @@ it("shows and hides the YOLO badge from native permission status", async () => {
     truncateToWidth: (text: string) => text,
     visibleWidth: (text: string) => text.length,
   }));
-  const { default: statusline } = await import("../packages/statusline/index.ts");
-  const { default: upperStatusline } = await import("../packages/upper-statusline/index.ts");
+  const { default: statusline } = await import("../statusline/index.ts");
+  const { default: upperStatusline } = await import("../upper-statusline/index.ts");
   const handlers = new Map<string, Handler[]>();
   const listeners = new Map<string, Handler[]>();
   const statuses = new Map<string, string>();

@@ -1,8 +1,8 @@
 # olisikh Pi extensions
 
-A monorepo of independent Pi extension packages. The root `package.json` exposes the 16 active entrypoints in the original loader order. `git-guard` is available separately and is not enabled by the root manifest.
+A monorepo of independent Pi extensions. The root `package.json` exposes the active entrypoints in the original loader order. `git-guard` is available separately and is not enabled by the root manifest.
 
-Each `packages/<name>/package.json` also declares that package's own `pi.extensions` entrypoint and direct runtime dependencies. Relative helper modules and runtime data are copied inside each plugin package, not imported from the monorepo or another package. Duplicate copies of `lib/pi-constants.ts` deliberately retain the same event strings and `Symbol.for` keys. This keeps cross-plugin events interoperable even when plugins are selected independently; don't rename those constants in only one package.
+Each `<name>/package.json` also declares that plugin's own `pi.extensions` entrypoint and direct runtime dependencies. Relative helper modules and runtime data stay inside each plugin directory, not imported from another plugin. Duplicate copies of `lib/pi-constants.ts` deliberately retain the same event strings and `Symbol.for` keys. This keeps cross-plugin events interoperable even when plugins are selected independently; don't rename those constants in only one package.
 
 ## Packages
 
@@ -22,6 +22,7 @@ Each `packages/<name>/package.json` also declares that package's own `pi.extensi
 | compaction-models | Pi AI and coding-agent APIs; uses configured provider/model availability and session data. |
 | skill-command-visibility | Pi coding agent skill/frontmatter APIs. |
 | session-naming | Pi coding agent and `typebox`. |
+| pi-rex | Pi coding agent and the Rex CLI; copies Pi session snapshots to/from registered Rex remotes. Exports stop at the latest active-branch label/checkpoint; active sessions without one are refused. |
 | pi-vim-extras | Requires the separately installed `pi-vim` extension to have registered its editor factory first; load this extension after `pi-vim`. It safely does nothing when that factory/API seam is absent. Clipboard reads and native writes depend on Pi's installed `@mariozechner/clipboard` or a supported native platform addon; terminal and OS support varies. |
 | git-guard | Local adaptation of oh-pi's git-guard; install separately. Includes its upstream MIT notice. |
 
@@ -29,12 +30,12 @@ Pi-provided API packages and `typebox` are declared as `peerDependencies: "*"` i
 
 ## Installation
 
-Install the default collection with `pi install git:github.com/olisikh/pi-extensions`. To install just one plugin, clone this repository and run `pi install "$PWD/packages/<name>"` from its root; keep that checkout available because Pi loads local packages in place. Alternatively, use the object form of Pi's package settings to filter the root manifest by `packages/<name>/index.ts`. Install `pi-vim` and `pi-lens` separately when using their adapters.
+Install the default collection with `pi install git:github.com/olisikh/pi-extensions`. To install just one plugin, clone this repository and run `pi install "$PWD/<name>"` from its root; keep that checkout available because Pi loads local packages in place. Alternatively, use the object form of Pi's package settings to filter the root manifest by `<name>/index.ts`. Install `pi-vim` and `pi-lens` separately when using their adapters.
 
 ## Tests
 
-For development, run `npm install` once at the repository root to install the declared Pi peer packages for tests outside the Pi runtime. Run package suites with `bun run --cwd packages/<name> test`; most package scripts invoke `bun test`. `graphify-integration` preloads `graphify-test-preload.ts` to resolve Pi's installed `typebox` and runs both lifecycle and Graphify-tools tests. `pi-vim-extras` runs its main, clipboard, navigation, and visual test files in separate Bun processes because the main suite mocks Pi TUI. The visual-line integration cases skip unless `PI_VIM_OFFICIAL_ENTRY` points to an installed official pi-vim entrypoint. Run the cross-package YOLO/statusline integration test with `bun run test:cross-plugin` from the repository root. The remaining suites cover welcome, compaction-models, modes, openai-context-variants, pi-lens-warning-history, session-naming, wiki-memory, working-indicator, and yolo-mode. The OpenAI configuration integration assertion requires `PI_TEST_CONFIGS_JSON` pointing to evaluated dotfiles configuration; without it, that assertion skips while the standalone request-rewriting tests run. Tests are intentionally package-local unless they exercise multiple plugins.
+For development, run `npm install` once at the repository root to install the declared Pi peer packages for tests outside the Pi runtime. Run package suites with `bun run --cwd <name> test`; most package scripts invoke `bun test`. `graphify-integration` preloads `graphify-test-preload.ts` to resolve Pi's installed `typebox` and runs both lifecycle and Graphify-tools tests. `pi-vim-extras` runs its main, clipboard, navigation, and visual test files in separate Bun processes because the main suite mocks Pi TUI. The visual-line integration cases skip unless `PI_VIM_OFFICIAL_ENTRY` points to an installed official pi-vim entrypoint. Run the cross-package YOLO/statusline integration test with `bun run test:cross-plugin` from the repository root. The remaining suites cover welcome, compaction-models, modes, openai-context-variants, pi-lens-warning-history, session-naming, pi-rex, wiki-memory, working-indicator, and yolo-mode. The OpenAI configuration integration assertion requires `PI_TEST_CONFIGS_JSON` pointing to evaluated dotfiles configuration; without it, that assertion skips while the standalone request-rewriting tests run. Tests are intentionally package-local unless they exercise multiple plugins.
 
 ## Attribution
 
-`git-guard` is adapted from [ifiokjr/oh-pi](https://github.com/ifiokjr/oh-pi); its upstream MIT notice is included in `packages/git-guard/LICENSE.upstream`. The `pi-vim-extras` double-Escape state machine is adapted from [pi-double-esc](https://github.com/monotykamary/pi-double-esc), which declares MIT in its package metadata. No repository-wide license has been specified.
+`git-guard` is adapted from [ifiokjr/oh-pi](https://github.com/ifiokjr/oh-pi); its upstream MIT notice is included in `git-guard/LICENSE.upstream`. The `pi-vim-extras` double-Escape state machine is adapted from [pi-double-esc](https://github.com/monotykamary/pi-double-esc), which declares MIT in its package metadata. No repository-wide license has been specified.
